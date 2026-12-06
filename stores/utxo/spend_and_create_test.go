@@ -4281,3 +4281,95 @@ func TestSequentialSpendAndCreateCopiesTheParentsPositionsFromItsSpends(t *testi
 		})
 	}
 }
+
+// endConflicting leaves the text of a failed finalize out of the error it returns, for the same
+// reason its mark branch does: the retry predicate reads a context error in the text and would
+// classify a timeout of the finalize's own bound as not retryable, so the pass would not repeat.
+func TestEndConflictingKeepsAFinalizeDeadlineOutOfItsError(t *testing.T) {
+	tx := scriptedTwoInputTx(t)
+
+	for _, tc := range []struct {
+		name      string
+		finalize  error
+		retryable bool
+	}{
+		{
+			name:      "a finalize that reached its own bound is retryable",
+			finalize:  errors.NewStorageError("finalize: %v", context.DeadlineExceeded),
+			retryable: true,
+		},
+		{
+			name:      "an ordinary finalize failure is retryable too",
+			finalize:  errors.NewStorageError("finalize: the store refused the write"),
+			retryable: true,
+		},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := &fakeSequentialStore{finalizeErr: tc.finalize}
+
+			err := endConflicting(context.Background(), ulogger.TestLogger{}, f, tx,
+				[]byte("attempt"), []byte("lease"), true,
+				errors.NewTxConflictingError("an input was taken"))
+
+			require.Error(t, err)
+			require.Equal(t, tc.retryable, errors.IsRetryableError(err),
+				"the pass is repeated; got %v", err)
+			require.NotContains(t, err.Error(), context.DeadlineExceeded.Error(),
+				"no context error reaches the text the predicate matches")
+		})
+	}
+}
+
+// A spend-only call that completes the tentative record of a crashed create-first attempt names
+// that record's lane position, so its re-spend records the position in each parent's slot. The Lua
+// spend writes no slot on the idempotent branch, so a re-spend that carried none would leave the
+// slots of the inputs the attempt already spent empty for good.
+func TestCompleteCreatingBySpendCarriesTheRecordsLanePosition(t *testing.T) {
+	position := lane.Pack(7, 3)
+
+	f := &laneSpenderStore{}
+	f.existing = meta.Data{Creating: true, Attempt: []byte("attempt"), LanePosition: position}
+	f.spends = []*Spend{{}, {}}
+
+	_, spends, err := SequentialSpendAndCreate(context.Background(), ulogger.TestLogger{}, f, scriptedTwoInputTx(t), 100, false,
+		WithSpendOnly(), withCompleteCreating(), WithLanePosition(position))
+	require.NoError(t, err)
+	require.NotNil(t, spends)
+
+	require.Equal(t, 1, f.laneSpendCalls, "the roll-forward re-spend carries the position")
+	require.Equal(t, position, f.laneSpendPos, "and it is the position of the record it completes")
+	require.Zero(t, f.spendCalls, "the plain spend records no slot")
+}
+
+// RollForwardCreating replaces a finalize failure that reached its own bound for the reason
+// endConflicting does: the retry predicate reads a context error in the text and would refuse to
+// repeat the pass. Every other failure is passed on, because callers read what it says.
+func TestRollForwardCreatingKeepsAFinalizeDeadlineOutOfItsError(t *testing.T) {
+	tx := scriptedTwoInputTx(t)
+	attempt := []byte{1}
+
+	t.Run("a finalize that reached its own bound is retryable", func(t *testing.T) {
+		f := &fakeRollForwarder{
+			spends:      []*Spend{{}, {}},
+			existing:    meta.Data{Creating: true, Attempt: attempt},
+			finalizeErr: errors.NewStorageError("finalize: %v", context.DeadlineExceeded),
+		}
+
+		_, completed, err := RollForwardCreating(context.Background(), ulogger.TestLogger{}, f, tx, attempt, 100)
+		require.Error(t, err)
+		require.False(t, completed)
+		require.True(t, errors.IsRetryableError(err), "the pass is repeated; got %v", err)
+		require.NotContains(t, err.Error(), context.DeadlineExceeded.Error())
+	})
+
+	t.Run("another failure is passed on as it is", func(t *testing.T) {
+		f := &fakeRollForwarder{
+			spends:      []*Spend{{}, {}},
+			existing:    meta.Data{Creating: true, Attempt: attempt},
+			finalizeErr: errors.NewTxNotFoundError("gone"),
+		}
+
+		_, _, err := RollForwardCreating(context.Background(), ulogger.TestLogger{}, f, tx, attempt, 100)
+		require.ErrorIs(t, err, errors.ErrTxNotFound, "callers read what it says about the record")
+	})
+}
