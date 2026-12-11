@@ -366,6 +366,7 @@ func (m *PeerManager) moveStream(nc net.Conn, cs *wire.MsgCreateStream) error {
 		RecvQueueLen:    recvQueueLen,
 		WriteTimeout:    writeTimeout,
 		MaxBlockPayload: m.maxBlockPayload,
+		MaxTxPayload:    m.maxTxPayload,
 		Logger:          m.logger,
 		StreamType:      cs.StreamType,
 	})
@@ -704,6 +705,7 @@ func (m *PeerManager) openNewStreamConnection(ctx context.Context, ps pendingStr
 		RecvQueueLen:    recvQueueLen,
 		WriteTimeout:    writeTimeout,
 		MaxBlockPayload: m.maxBlockPayload,
+		MaxTxPayload:    m.maxTxPayload,
 		Logger:          m.logger,
 		StreamType:      ack.StreamType,
 	})

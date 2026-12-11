@@ -6,6 +6,7 @@ import (
 
 	"github.com/bsv-blockchain/go-wire"
 	"github.com/bsv-blockchain/teranode/services/svp2p/svp2ptest"
+	"github.com/bsv-blockchain/teranode/services/svp2p/transport"
 	"github.com/bsv-blockchain/teranode/settings"
 	"github.com/stretchr/testify/require"
 )
@@ -29,6 +30,30 @@ func TestBlockPayloadLimit(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			require.Equal(t, tt.want, BlockPayloadLimit(tt.tSettings))
+		})
+	}
+}
+
+// A transaction above maxtxsizepolicy is refused by validation, so the policy
+// is also the most a connection buffers; with no policy it is SVNode's
+// consensus transaction size.
+func TestTxPayloadLimit(t *testing.T) {
+	tests := []struct {
+		name      string
+		tSettings *settings.Settings
+		want      uint64
+	}{
+		{name: "the configured policy size", tSettings: &settings.Settings{Policy: &settings.PolicySettings{MaxTxSizePolicy: 10_485_760}}, want: 10_485_760},
+		{name: "zero means no policy limit", tSettings: &settings.Settings{Policy: &settings.PolicySettings{}}, want: transport.MaxTxPayloadConsensus},
+		{name: "a negative value means no policy limit", tSettings: &settings.Settings{Policy: &settings.PolicySettings{MaxTxSizePolicy: -1}}, want: transport.MaxTxPayloadConsensus},
+		{name: "a policy above consensus is held to consensus", tSettings: &settings.Settings{Policy: &settings.PolicySettings{MaxTxSizePolicy: 2_000_000_000}}, want: transport.MaxTxPayloadConsensus},
+		{name: "no policy at all", tSettings: &settings.Settings{}, want: transport.MaxTxPayloadConsensus},
+		{name: "no settings at all", tSettings: nil, want: transport.MaxTxPayloadConsensus},
+	}
+
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			require.Equal(t, tt.want, TxPayloadLimit(tt.tSettings))
 		})
 	}
 }

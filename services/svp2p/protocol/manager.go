@@ -200,6 +200,10 @@ type PeerManager struct {
 	// streaming block paths share one ceiling.
 	maxBlockPayload uint64
 
+	// maxTxPayload is the largest transaction a connection delivers, read
+	// once at construction from maxtxsizepolicy.
+	maxTxPayload uint64
+
 	// mu guards the connection registry only: peers, listeners, nonces and
 	// the started flag.
 	mu        sync.Mutex
@@ -338,6 +342,7 @@ func NewPeerManager(logger ulogger.Logger, tSettings *settings.Settings, banList
 		banList:         banList,
 		txBudget:        newByteBudget(txIngestBudgetBytes),
 		maxBlockPayload: BlockPayloadLimit(tSettings),
+		maxTxPayload:    TxPayloadLimit(tSettings),
 		peers:           make(map[*Peer]*SyncPeer),
 		associations:    make(map[string]*transport.Association),
 		outboundDials:   make(map[string]struct{}),
@@ -1019,6 +1024,7 @@ func (m *PeerManager) runPeer(ctx context.Context, nc net.Conn, inbound bool, fi
 		RecvQueueLen:    recvQueueLen,
 		WriteTimeout:    writeTimeout,
 		MaxBlockPayload: m.maxBlockPayload,
+		MaxTxPayload:    m.maxTxPayload,
 		Logger:          m.logger,
 		StreamType:      wire.StreamTypeGeneral,
 		Prefix:          first,
