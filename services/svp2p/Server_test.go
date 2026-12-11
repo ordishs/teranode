@@ -20,6 +20,7 @@ import (
 	"github.com/bsv-blockchain/teranode/services/svp2p/svp2ptest"
 	"github.com/bsv-blockchain/teranode/settings"
 	blockchain_store "github.com/bsv-blockchain/teranode/stores/blockchain"
+	"github.com/bsv-blockchain/teranode/stores/utxo"
 	"github.com/bsv-blockchain/teranode/stores/utxo/nullstore"
 	"github.com/bsv-blockchain/teranode/ulogger"
 	"github.com/bsv-blockchain/teranode/util/test"
@@ -603,11 +604,11 @@ type plainSQLStore struct {
 
 func (plainSQLStore) SupportsOutpointOnlySpend() bool { return true }
 
-// TestRefuseNettedStore: a UTXO store that nets below the checkpoint takes those
-// blocks only for a caller with a header proof, which svp2p does not produce, so
-// the service must refuse to start on it instead of failing every early block.
-func TestRefuseNettedStore(t *testing.T) {
-	withCheckpoints := func(heights ...int32) *settings.Settings {
+// svp2p takes the blocks below the checkpoint only by inline quick validation
+// with no header proof. It must refuse to start where the node asks for another
+// route, instead of failing or mis-validating every early block.
+func TestRefuseUnsupportedCheckpointRoute(t *testing.T) {
+	withCheckpoints := func(quickValidate bool, heights ...int32) *settings.Settings {
 		tSettings := test.CreateBaseTestSettings(t)
 
 		params := chaincfg.RegressionNetParams
@@ -616,27 +617,39 @@ func TestRefuseNettedStore(t *testing.T) {
 		}
 
 		tSettings.ChainCfgParams = &params
+		tSettings.BlockValidation.QuickValidateBelowCheckpoint = quickValidate
 
 		return tSettings
 	}
 
-	t.Run("netting store with a checkpoint is refused", func(t *testing.T) {
-		err := refuseNettedStore(withCheckpoints(1000), nettingStore{&nullstore.NullStore{}})
-		require.Error(t, err)
-		require.True(t, errors.Is(err, errors.ErrConfiguration))
-	})
+	cases := []struct {
+		name        string
+		tSettings   *settings.Settings
+		store       utxo.Store
+		wantRefused string
+	}{
+		{name: "netting store with a checkpoint is refused", tSettings: withCheckpoints(true, 1000), store: nettingStore{&nullstore.NullStore{}}, wantRefused: "nets the blocks below the checkpoint"},
+		{name: "a store that does not net is accepted", tSettings: withCheckpoints(true, 1000), store: plainSQLStore{&nullstore.NullStore{}}},
+		{name: "no checkpoint, no netted blocks, nothing to refuse", tSettings: withCheckpoints(true), store: nettingStore{&nullstore.NullStore{}}},
+		{name: "a nil store is accepted", tSettings: withCheckpoints(true, 1000)},
+		{name: "full validation below a checkpoint is refused", tSettings: withCheckpoints(false, 1000), store: plainSQLStore{&nullstore.NullStore{}}, wantRefused: "blockvalidation_quick_validate_below_checkpoint is false"},
+		{name: "full validation with no checkpoint has nothing to refuse", tSettings: withCheckpoints(false), store: plainSQLStore{&nullstore.NullStore{}}},
+	}
 
-	t.Run("a store that does not net is accepted", func(t *testing.T) {
-		require.NoError(t, refuseNettedStore(withCheckpoints(1000), plainSQLStore{&nullstore.NullStore{}}))
-	})
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			err := refuseUnsupportedCheckpointRoute(tc.tSettings, tc.store)
 
-	t.Run("no checkpoint, no netted blocks, nothing to refuse", func(t *testing.T) {
-		require.NoError(t, refuseNettedStore(withCheckpoints(), nettingStore{&nullstore.NullStore{}}))
-	})
+			if tc.wantRefused == "" {
+				require.NoError(t, err)
 
-	t.Run("a nil store is accepted", func(t *testing.T) {
-		require.NoError(t, refuseNettedStore(withCheckpoints(1000), nil))
-	})
+				return
+			}
+
+			require.ErrorContains(t, err, tc.wantRefused)
+			require.True(t, errors.Is(err, errors.ErrConfiguration))
+		})
+	}
 }
 
 func TestResolveAdminAPIKey(t *testing.T) {

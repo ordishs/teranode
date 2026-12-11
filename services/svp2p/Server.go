@@ -748,23 +748,34 @@ func (s *Server) startSync(ctx context.Context) error {
 	return s.syncHeaderIndex(ctx)
 }
 
-// refuseNettedStore stops the service when the UTXO store nets the blocks below
-// the checkpoint. Block validation takes those blocks only through quick
-// validation, and only for a caller that proves the block's header ancestry
-// (ProcessBlock headerProven). svp2p computes no such proof yet, so on this
-// store every block below the checkpoint would be refused, after the bridge had
-// already done its inline create and spend, and on every retry. Failing at
-// startup says so once instead.
-func refuseNettedStore(tSettings *settings.Settings, store utxo.Store) error {
-	if tSettings == nil || tSettings.ChainCfgParams == nil {
+// refuseUnsupportedCheckpointRoute stops the service when it cannot take the
+// blocks below the checkpoint the way the node is configured to.
+//
+// A UTXO store that nets those blocks takes them only through quick validation,
+// and only for a caller that proves the block's header ancestry (ProcessBlock
+// headerProven). svp2p computes no such proof yet, so on this store every block
+// below the checkpoint would be refused, after the bridge had already done its
+// inline create and spend, and on every retry.
+//
+// blockvalidation_quick_validate_below_checkpoint set to false asks for full
+// validation of those blocks, scripts included. The bridge creates and spends
+// them inline with no script checks, so it would not honour the setting.
+//
+// Failing at startup says so once instead.
+func refuseUnsupportedCheckpointRoute(tSettings *settings.Settings, store utxo.Store) error {
+	if tSettings == nil || tSettings.ChainCfgParams == nil || len(tSettings.ChainCfgParams.Checkpoints) == 0 {
 		return nil
 	}
 
-	if !model.NettedRouteAt(tSettings, store, model.HighestCheckpointHeight(tSettings.ChainCfgParams.Checkpoints)) {
-		return nil
+	if model.NettedRouteAt(tSettings, store, model.HighestCheckpointHeight(tSettings.ChainCfgParams.Checkpoints)) {
+		return errors.NewConfigurationError("[svp2p] the UTXO store nets the blocks below the checkpoint, which block validation only accepts with a header proof svp2p does not produce yet; run the legacy service, or a UTXO store that does not net below the checkpoint")
 	}
 
-	return errors.NewConfigurationError("[svp2p] the UTXO store nets the blocks below the checkpoint, which block validation only accepts with a header proof svp2p does not produce yet; run the legacy service, or a UTXO store that does not net below the checkpoint")
+	if !tSettings.BlockValidation.QuickValidateBelowCheckpoint {
+		return errors.NewConfigurationError("[svp2p] blockvalidation_quick_validate_below_checkpoint is false, which asks for full validation below the checkpoint, and svp2p only quick-validates those blocks; run the legacy service, or set it to true")
+	}
+
+	return nil
 }
 
 // newBlockIngestor constructs the real bridge and its admission gate from the
@@ -779,7 +790,7 @@ func (s *Server) newBlockIngestor() (*blockIngestor, error) {
 		return nil, nil
 	}
 
-	if err := refuseNettedStore(s.settings, s.deps.UtxoStore); err != nil {
+	if err := refuseUnsupportedCheckpointRoute(s.settings, s.deps.UtxoStore); err != nil {
 		return nil, err
 	}
 
