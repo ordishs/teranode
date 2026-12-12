@@ -52,14 +52,18 @@ func (p *txmetaCaptureProducer) TryPublish(message *kafka.Message) bool {
 }
 
 func TestGetUtxoStoreWiresCreatingConflictDeletes(t *testing.T) {
-	originalStore, originalProducer := newMainUtxoStore, getKafkaTxmetaEvictionAsyncProducer
+	originalStore, originalProducer, originalFinished := newMainUtxoStore, getKafkaTxmetaEvictionAsyncProducer, laneConversionFinished
 	t.Cleanup(func() {
 		newMainUtxoStore = originalStore
 		getKafkaTxmetaEvictionAsyncProducer = originalProducer
+		laneConversionFinished = originalFinished
 	})
 
 	raw := &aerospike.Store{}
 	producer := &txmetaCaptureProducer{}
+	laneConversionFinished = func(context.Context, *Stores, ulogger.Logger, *settings.Settings) (bool, error) {
+		return false, nil
+	}
 	newMainUtxoStore = func(context.Context, ulogger.Logger, *settings.Settings) (utxostore.Store, error) {
 		return raw, nil
 	}
