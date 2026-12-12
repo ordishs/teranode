@@ -143,6 +143,7 @@ var methodErrors = map[string]map[string]bool{
 	"RemoveBlockIDs":                       {StoreUTXO: true},
 	"RemoveFromConflictingChildren":        {StoreUTXO: true},
 	"RenewLaneLease":                       {StoreBlockchain: true, StoreBlockchainStore: true},
+	"ReopenLaneConversion":                 {StoreBlockchainStore: true},
 	"ReportPeerFailure":                    {StoreBlockchain: true},
 	"RestoreConflictSpends":                {StoreUTXO: true},
 	"RevalidateBlock":                      {StoreBlockchain: true, StoreBlockchainStore: true},

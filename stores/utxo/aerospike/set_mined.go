@@ -267,7 +267,8 @@ func (s *Store) SetMinedMulti(ctx context.Context, hashes []*chainhash.Hash, min
 			err = clearErr
 		} else {
 			// The cleanup error goes first: Error() prints at most 20 links, and the
-			// mined batch's own errors are not capped.
+			// mined batch's own errors are not capped. On top, it also hides an only-missing
+			// mark on err: a record may still hold a locked extra record.
 			err = errors.Join(clearErr, err)
 		}
 	}
@@ -393,6 +394,9 @@ func (s *Store) processBatchResultsForSetMined(ctx context.Context, batchRecords
 	var errs error
 	okUpdates := 0
 	nrErrors := 0
+	// otherErrors counts the failures that are not a transaction with no record; with none, the
+	// returned error is marked as reporting only missing records (utxo.MarkSetMinedOnlyMissing).
+	otherErrors := 0
 	blockIDs := make(map[chainhash.Hash][]uint32, len(hashes))
 
 	// Collect follow-up actions to execute in batches after the loop
@@ -437,6 +441,10 @@ func (s *Store) processBatchResultsForSetMined(ctx context.Context, batchRecords
 			}
 
 			nrErrors++
+
+			if !errors.Is(err, errors.ErrTxNotFound) {
+				otherErrors++
+			}
 		} else if result {
 			okUpdates++
 
@@ -462,6 +470,7 @@ func (s *Store) processBatchResultsForSetMined(ctx context.Context, batchRecords
 				if err != nil {
 					errs = errors.Join(errs, errors.NewProcessingError("aerospike SetMinedMulti blockID conversion error", err))
 					nrErrors++
+					otherErrors++
 					continue
 				}
 
@@ -471,6 +480,7 @@ func (s *Store) processBatchResultsForSetMined(ctx context.Context, batchRecords
 			if hashes[idx] == nil {
 				errs = errors.Join(errs, errors.NewProcessingError("aerospike SetMinedMulti returned blockIDs for nil hash at index %d", idx))
 				nrErrors++
+				otherErrors++
 
 				continue
 			}
@@ -526,7 +536,14 @@ func (s *Store) processBatchResultsForSetMined(ctx context.Context, batchRecords
 		}
 
 		prometheusTxMetaAerospikeMapSetMinedBatchErrN.Add(float64(nrErrors))
-		return blockIDs, work, errors.NewError("aerospike batchRecord errors", errs)
+
+		batchErr := errors.NewError("aerospike batchRecord errors", errs)
+		if otherErrors == 0 && postErr == nil {
+			// SetMinedMulti joins a failed lock clear on top, which hides this mark.
+			return blockIDs, work, utxo.MarkSetMinedOnlyMissing(batchErr)
+		}
+
+		return blockIDs, work, batchErr
 	}
 
 	if postErr != nil {

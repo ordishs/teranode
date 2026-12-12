@@ -904,7 +904,8 @@ func (s *Store) SetMinedMultiWithExpressions(ctx context.Context, hashes []*chai
 			err = clearErr
 		} else {
 			// The cleanup error goes first: Error() prints at most 20 links, and the
-			// mined batch's own errors are not capped.
+			// mined batch's own errors are not capped. On top, it also hides an only-missing
+			// mark on err: a record may still hold a locked extra record.
 			err = errors.Join(clearErr, err)
 		}
 	}
@@ -1001,6 +1002,10 @@ func (s *Store) processBatchResultsForSetMinedExpressions(
 	var errs error
 	okUpdates := 0
 	nrErrors := 0
+	// missing holds the transactions with no record. otherErrors counts every other failure; with
+	// none, the returned error is marked as reporting only missing records (utxo.MarkSetMinedOnlyMissing).
+	missing := make(map[chainhash.Hash]struct{})
+	otherErrors := 0
 
 	// Collect follow-up actions for external transactions (child record DAH updates)
 	// Child (pagination) record DAH follow-ups, last state per txid wins.
@@ -1031,6 +1036,7 @@ func (s *Store) processBatchResultsForSetMinedExpressions(
 				if aErr.ResultCode == types.KEY_NOT_FOUND_ERROR {
 					errs = joinRecordErr(errs, errors.NewTxNotFoundError("aerospike batch record not found", hash.String()))
 					nrErrors++
+					missing[*hash] = struct{}{}
 					continue
 				}
 
@@ -1057,6 +1063,7 @@ func (s *Store) processBatchResultsForSetMinedExpressions(
 			}
 			errs = joinRecordErr(errs, errors.NewStorageError("aerospike batch record error", hash.String(), batchRec.Err))
 			nrErrors++
+			otherErrors++
 			continue
 		}
 
@@ -1069,6 +1076,7 @@ func (s *Store) processBatchResultsForSetMinedExpressions(
 		if err != nil {
 			errs = joinRecordErr(errs, errors.NewProcessingError("aerospike parseSetMinedState error", hash.String(), err))
 			nrErrors++
+			otherErrors++
 			continue
 		}
 
@@ -1120,10 +1128,16 @@ func (s *Store) processBatchResultsForSetMinedExpressions(
 	// enforcement in stores/utxo/sql/sql.go.
 	if !minedBlockInfo.UnsetMined {
 		for _, h := range hashes {
+			// A transaction with no record is already reported above.
+			if _, gone := missing[*h]; gone {
+				continue
+			}
+
 			bIDs, ok := blockIDs[*h]
 			if !ok {
 				errs = joinRecordErr(errs, errors.NewTxNotFoundError("setMinedMulti coverage gap: tx absent from store result", h.String()))
 				nrErrors++
+				otherErrors++
 
 				continue
 			}
@@ -1139,6 +1153,7 @@ func (s *Store) processBatchResultsForSetMinedExpressions(
 			if !found {
 				errs = joinRecordErr(errs, errors.NewProcessingError("setMinedMulti coverage gap: tx present but missing current blockID", h.String()))
 				nrErrors++
+				otherErrors++
 			}
 		}
 	}
@@ -1166,7 +1181,15 @@ func (s *Store) processBatchResultsForSetMinedExpressions(
 		}
 
 		prometheusTxMetaAerospikeMapSetMinedBatchErrN.Add(float64(nrErrors))
-		return blockIDs, work, errors.NewError("aerospike batch record errors", errs)
+
+		batchErr := errors.NewError("aerospike batch record errors", errs)
+		if otherErrors == 0 && postErr == nil {
+			// SetMinedMultiWithExpressions joins a failed lock clear or block-id read on top, which
+			// hides this mark.
+			return blockIDs, work, utxo.MarkSetMinedOnlyMissing(batchErr)
+		}
+
+		return blockIDs, work, batchErr
 	}
 
 	if postErr != nil {
