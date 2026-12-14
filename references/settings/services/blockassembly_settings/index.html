@@ -7486,6 +7486,41 @@
 <td>Liveness reports 503 if the main select stops being serviced for this long; 0 = off</td>
 </tr>
 <tr>
+<td>ReorgStoreDeadline</td>
+<td>time.Duration</td>
+<td>0s</td>
+<td>blockassembly_reorgStoreDeadline</td>
+<td>Fail a fork reorg whose rebuilt subtrees are not stored within this time, before any longest-chain mark; 0 = wait with no time limit for the subtrees the reorg waits for (every one, or the first K0 with blockassembly_reorgAwaitedSubtrees); a subtree write that fails and is retried does not fail the reorg</td>
+</tr>
+<tr>
+<td>StoredPrefixTemplate</td>
+<td>bool</td>
+<td>false</td>
+<td>blockassembly_storedPrefixTemplate</td>
+<td>Cut the mining template at the first subtree not yet stored; startup only; false = build from every completed subtree</td>
+</tr>
+<tr>
+<td>StoreQueueMaxMB</td>
+<td>int</td>
+<td>4096</td>
+<td>blockassembly_storeQueueMaxMB</td>
+<td>Most megabytes of subtree store requests held at once; only with blockassembly_storedPrefixTemplate on</td>
+</tr>
+<tr>
+<td>ReorgFastPath</td>
+<td>bool</td>
+<td>false</td>
+<td>blockassembly_reorgFastPath</td>
+<td>Apply a fork reorg that passes every gate to the pending set in place; startup only; false = every fork reorg rebuilds it. When true, validating a block that competes with the tip, and then its child, also builds their set in the background: up to a quarter of the cores and a set of the winning blocks' size in memory, not started past three quarters of GOMEMLIMIT</td>
+</tr>
+<tr>
+<td>ReorgAwaitedSubtrees</td>
+<td>int</td>
+<td>0</td>
+<td>blockassembly_reorgAwaitedSubtrees</td>
+<td>Subtrees a fork reorg waits to have stored before its marks, with the stored-prefix template on; 0 = wait for every subtree</td>
+</tr>
+<tr>
 <td>LocalDAHCache</td>
 <td>string</td>
 <td>""</td>
@@ -7668,6 +7703,20 @@
 <td>Workers for subtree storage operations</td>
 </tr>
 <tr>
+<td>SubtreeStorageMetaWorkers</td>
+<td>int</td>
+<td>0</td>
+<td>blockassembly_subtreeStorageMetaWorkers</td>
+<td>Subtree meta builds that run at once; 0 means GOMAXPROCS; only with blockassembly_storedPrefixTemplate on</td>
+</tr>
+<tr>
+<td>SubtreeStorageWriters</td>
+<td>int</td>
+<td>0</td>
+<td>blockassembly_subtreeStorageWriters</td>
+<td>Subtree and meta blob writes that run at once; 0 means twice blockassembly_subtreeStorageWorkers; only with blockassembly_storedPrefixTemplate on</td>
+</tr>
+<tr>
 <td>SubtreeAnnouncementInterval</td>
 <td>time.Duration</td>
 <td>10s</td>
@@ -7742,7 +7791,7 @@
 <td>time.Duration</td>
 <td>10s</td>
 <td>blockassembly_minedTxSetRetention</td>
-<td>How long an applied block's transaction set is kept, plus blockassembly_doubleSpendWindowMillis when retention is above 0, so a late hand-off, or a queued transaction the window held back, of a transaction it mined stays out of assembly; holds about 33 bytes per transaction of each block applied in that time; 0 = off</td>
+<td>How long an applied block's transaction set is kept, plus blockassembly_doubleSpendWindowMillis when retention is above 0, so a late hand-off, or a queued transaction the window held back, of a transaction it mined stays out of assembly; holds about 33 bytes per transaction of each block applied in that time; a fast-path reorg's winners stay until the batches queued at the reorg are checked; 0 = off</td>
 </tr>
 <tr>
 <td>CoinbaseRecoveryMaxGapBlocks</td>
@@ -7966,6 +8015,7 @@ operator that the UTXO state needs manual intervention.</p>
 <li><code>ParentValidationBatchSize</code>: Controls batch processing size (default: 1000)</li>
 <li><code>OnRestartRemoveInvalidParentChainTxs = true</code> (default): Filters out transactions with invalid parent chains</li>
 <li><code>OnRestartRemoveInvalidParentChainTxs = false</code>: Keeps transactions despite invalid parents</li>
+<li>With <code>OnRestartValidateParentChain = true</code>, a transaction that sorts before its unmined parent (CreatedAt order) is dropped on reload, and so are all its descendants. With <code>OnRestartRemoveInvalidParentChainTxs = false</code>, a failing parent listed before the unmined parent skips the direct check, so that transaction is kept</li>
 </ul>
 <h2 id="service-dependencies">Service Dependencies<a class="headerlink" href="#service-dependencies" title="Permanent link">&para;</a></h2>
 <table>

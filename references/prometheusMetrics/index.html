@@ -7585,6 +7585,11 @@
 <td>Subtree stores reported failed, whatever the cause; a request counts once</td>
 </tr>
 <tr>
+<td><code>teranode_blockassembly_late_announcement_dropped_total</code></td>
+<td>Counter</td>
+<td>Announcements of a stored subtree given up because the notification sender did not take them within a minute; nothing records them, so the subtree is not announced</td>
+</tr>
+<tr>
 <td><code>teranode_blockassembly_transactions</code></td>
 <td>Gauge</td>
 <td>Number of transactions currently in the block assembler subtree processor</td>
@@ -8585,7 +8590,7 @@
 <tr>
 <td><code>teranode_legacy_netsync_park_backstop_bytes</code></td>
 <td>Gauge</td>
-<td>The <code>bytes_ahead</code> figure at which no block further ahead is asked for until the chain catches up; a constant (100 GiB)</td>
+<td>The <code>bytes_ahead</code> figure at which the download pass asks for no block further ahead until the chain catches up (blocks announced above the last checkpoint bypass it): <code>legacy_parkBackstopBytes</code>, 100 GiB by default. Set when the download loop starts and on each report tick</td>
 </tr>
 <tr>
 <td><code>teranode_legacy_netsync_download_received_bytes_total</code></td>
@@ -8683,6 +8688,11 @@
 <td><code>teranode_propagation_invalid_transactions</code></td>
 <td>Counter</td>
 <td>Number of transactions found invalid by the propagation service</td>
+</tr>
+<tr>
+<td><code>teranode_propagation_rejected_transactions_total</code></td>
+<td>CounterVec</td>
+<td>Transactions the validator rejected on a path where propagation waits for the verdict: in-process validation (no Kafka validator), or the HTTP fallback for a transaction too large for Kafka. One count per transaction. Label <code>reason</code>: <code>missing_parent</code>, <code>invalid</code>, <code>conflict</code>, <code>frozen</code>, <code>unavailable</code> or <code>error</code>, the status that transaction alone would be answered with (422, 400, 409, 403, 503, 500). A <code>/txs</code> batch answers with one aggregate status, which can differ: a server fault elsewhere in the batch makes it 500, and a batch over its limits is answered 400. A transaction published to Kafka is answered before validation and is counted by the validator instead (<code>teranode_validator_missing_parent_transactions</code> for a missing parent). Every series exists from start-up at zero</td>
 </tr>
 </tbody>
 </table>
@@ -9160,7 +9170,7 @@
 <tr>
 <td><code>teranode_validator_dah_grace_fault_total</code></td>
 <td>Counter</td>
-<td>Number of DAH-evicted-parent grace decisions aborted by a store or blockchain fault, by <code>stage</code> (<code>meta_read</code>, <code>chain_check</code>). The validator still returns missing-parent, with the node fault (STORAGE_ERROR or SERVICE_UNAVAILABLE) wrapped inside it. A non-zero value means the UTXO store or the blockchain service failed, so check them</td>
+<td>Number of DAH-evicted-parent grace decisions aborted by a store or blockchain fault, by <code>stage</code> (<code>meta_read</code>, <code>chain_check</code>, <code>height_check</code>). The validator still returns missing-parent, with the node fault (STORAGE_ERROR or SERVICE_UNAVAILABLE) wrapped inside it. A non-zero value means the UTXO store or the blockchain service failed, so check them</td>
 </tr>
 <tr>
 <td><code>teranode_validator_kafka_backpressure_paused</code></td>
@@ -9401,6 +9411,11 @@
 <td>Expired preservations whose master could not be restored after a failed child DAH follow-up</td>
 </tr>
 <tr>
+<td><code>teranode_aerospike_external_output_reads</code></td>
+<td>CounterVec</td>
+<td>External parents the outpoint lookup and output-only field reads take from the blob store, by label <code>path</code>: <code>whole</code> (a whole read of a parent started, a failed one included; a cache hit or a joined read starts none), <code>indexed</code> (a 2.0 file read by position), <code>indexed_reread_whole</code> (a fall back to the whole parent after the record could not confirm the outputs read by position) and <code>indexed_fault_whole</code> (a fall back to the whole parent after the 2.0 file could not be read by position). A fall back is counted when asked for, and the cache or another lookup's read may answer it. The labels overlap, so they do not add up to the reads made.</td>
+</tr>
+<tr>
 <td><code>teranode_aerospike_longest_chain_restore_failed</code></td>
 <td>Counter</td>
 <td>Longest-chain DAH updates whose master could not be restored after a failed pagination-record write</td>
@@ -9628,7 +9643,17 @@
 <tr>
 <td><code>teranode_subtreeprocessor_reorg_phase_seconds</code></td>
 <td>HistogramVec</td>
-<td>Wall time of each phase of a fork reorg (op=reorgBlocks) or reset (op=reset) (labels: <code>op</code>, <code>phase</code>). <code>after_last_phase</code> is recorded only when the operation failed, and is the time spent in the phase that failed</td>
+<td>Wall time of each phase of a fork reorg (op=reorgBlocks), reset (op=reset) or the fast path's drain after a reorg (op=reorgDrain, phase <code>fast_drain</code>) (labels: <code>op</code>, <code>phase</code>). <code>after_last_phase</code> is recorded only when the operation failed, and is the time spent in the phase that failed</td>
+</tr>
+<tr>
+<td><code>teranode_subtreeprocessor_reorg_fast_path_declined_total</code></td>
+<td>CounterVec</td>
+<td>Fork reorgs the in-place fast path (<code>blockassembly_reorgFastPath</code>) declined before changing anything; the reorg then runs on the slow path. <code>reason</code> is one of <code>back_blocks</code>, <code>empty_forward_block</code>, <code>tx_era</code>, <code>dropped_txs</code>, <code>read_failed</code>, <code>invalid_block</code>, <code>conflicting_back</code>, <code>tx_map_length</code>, <code>memory</code>, <code>journal</code>, <code>coinbase_children</code>, <code>conflicting_forward</code>, <code>remove_map_overlap</code>, <code>suppressed_not_pending</code>, <code>hits_exceed_survivors</code>, <code>d1_spends_pending</code>. Watch it before turning the fast path on</td>
+</tr>
+<tr>
+<td><code>teranode_subtreeprocessor_reorg_fast_path_applied_total</code></td>
+<td>Counter</td>
+<td>Fork reorgs the in-place fast path applied</td>
 </tr>
 </tbody>
 </table>
